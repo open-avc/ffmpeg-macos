@@ -75,8 +75,13 @@ built_for_this_processor() {
     [ "$(lipo -archs "$FFMPEG")" = "$(uname -m)" ]
 }
 
+# Each check reads a command's whole output into a variable first: grep -q
+# stops reading at its first match, and under pipefail the writer it leaves
+# behind would fail the check.
 runs_on_the_oldest_supported_macos() {
-    vtool -show-build "$FFMPEG" | grep -q "minos $MACOS_MIN"
+    local build
+    build="$(vtool -show-build "$FFMPEG")"
+    grep -q "minos $MACOS_MIN" <<<"$build"
 }
 
 is_signed() {
@@ -84,21 +89,26 @@ is_signed() {
 }
 
 is_lgpl_version_3() {
-    local conf
+    local conf licence
     conf="$("$FFMPEG" -hide_banner -buildconf)"
-    echo "$conf" | grep -q -- "--enable-version3" &&
-        ! echo "$conf" | grep -q -- "--enable-gpl" &&
-        ! echo "$conf" | grep -q -- "--enable-nonfree" &&
-        "$FFMPEG" -hide_banner -L | grep -q "GNU Lesser General Public" &&
-        "$FFMPEG" -hide_banner -L | grep -q "version 3"
+    licence="$("$FFMPEG" -hide_banner -L)"
+    grep -q -- "--enable-version3" <<<"$conf" &&
+        ! grep -q -- "--enable-gpl" <<<"$conf" &&
+        ! grep -q -- "--enable-nonfree" <<<"$conf" &&
+        grep -q "GNU Lesser General Public" <<<"$licence" &&
+        grep -q "version 3" <<<"$licence"
 }
 
 leaves_out_gpl_and_openh264_encoders() {
-    ! "$FFMPEG" -hide_banner -encoders | grep -E -q "libx264|libx265|libopenh264"
+    local encoders
+    encoders="$("$FFMPEG" -hide_banner -encoders)"
+    ! grep -E -q "libx264|libx265|libopenh264" <<<"$encoders"
 }
 
 reports_its_commit() {
-    "$FFMPEG" -version | head -1 | grep -q "$FFMPEG_DESCRIBE"
+    local version
+    version="$("$FFMPEG" -version)"
+    grep -q "^ffmpeg version $FFMPEG_DESCRIBE" <<<"$version"
 }
 
 has() {  # has <-encoders|-decoders|-muxers|-demuxers|-filters|-protocols> <name...>
@@ -107,9 +117,9 @@ has() {  # has <-encoders|-decoders|-muxers|-demuxers|-filters|-protocols> <name
     list="$("$FFMPEG" -hide_banner "$kind")"
     for name in "$@"; do
         if [ "$kind" = "-protocols" ]; then
-            echo "$list" | grep -q -x "  $name" || { echo "no $name in $kind"; return 1; }
+            grep -q -x "  $name" <<<"$list" || { echo "no $name in $kind"; return 1; }
         else
-            echo "$list" | grep -E -q "^ [A-Z. ]+ $name( |$)" || { echo "no $name in $kind"; return 1; }
+            grep -E -q "^ [A-Z. ]+ $name( |$)" <<<"$list" || { echo "no $name in $kind"; return 1; }
         fi
     done
 }
