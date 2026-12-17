@@ -36,8 +36,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # cmake comes with the runner. Homebrew is told not to update itself
+      # or rebuild what depends on what it installs, which on the Intel
+      # runner otherwise runs for most of an hour.
       - name: Install build tools
-        run: brew install cmake meson ninja pkgconf nasm
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          python -m pip install meson ninja
+          brew install pkgconf nasm
+          cmake --version | head -1
 
       - name: Build
         run: ./build.sh
