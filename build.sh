@@ -180,6 +180,9 @@ build_ffmpeg() {
         make -j"$JOBS"
         make install
     )
+    # An ad-hoc signature, which Apple silicon requires: its linker adds one
+    # by itself and Intel's does not, so both builds ship signed the same way.
+    codesign --force --sign - "$PREFIX/bin/ffmpeg"
 }
 
 gather_sources() {
