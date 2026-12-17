@@ -1,0 +1,100 @@
+# Builds and checks ffmpeg on Apple silicon and Intel runners on every push
+# and pull request. A version tag (v<FFmpeg version>-<build number>, the
+# VERSION build.sh computes) also publishes the release; it refuses a tag
+# that does not match versions.sh, and a release that already exists, so a
+# published release's files never change.
+
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build tools
+        run: brew install cmake meson ninja pkgconf nasm
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Check
+        run: ./test.sh "build/${{ matrix.arch }}/prefix/bin/ffmpeg"
+
+      - name: Gather the sources
+        if: matrix.arch == 'arm64'
+        run: ./build.sh sources
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the tag names this build
+        run: |
+          source versions.sh
+          expected="v${FFMPEG_DESCRIBE#n}-${BUILD_NUMBER}"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match versions.sh ($expected)" >&2
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source versions.sh
+          cd dist
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; a release's files never change." >&2
+            exit 1
+          fi
+          notes="FFmpeg ${FFMPEG_DESCRIBE} (commit ${FFMPEG_COMMIT}) for macOS ${MACOS_MIN} and later, Apple silicon and Intel. LGPL version 3.
+          Linked in: OpenSSL ${OPENSSL_VERSION}, FreeType ${FREETYPE_VERSION}, FriBidi ${FRIBIDI_VERSION}, HarfBuzz ${HARFBUZZ_VERSION}, SRT ${SRT_VERSION}.
+          The sources archive holds every source archive the build used and the build files."
+          gh release create "$GITHUB_REF_NAME" --title "FFmpeg $GITHUB_REF_NAME for macOS" \
+            --notes "$notes" -- *
